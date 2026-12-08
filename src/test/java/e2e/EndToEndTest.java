@@ -1,8 +1,8 @@
 package e2e;
 
+import java.time.Duration;
 import org.openqa.selenium.By;
 import org.openqa.selenium.JavascriptExecutor;
-import org.openqa.selenium.TimeoutException;
 import org.openqa.selenium.WebDriver;
 import org.openqa.selenium.WebElement;
 import org.openqa.selenium.chrome.ChromeDriver;
@@ -16,12 +16,7 @@ import org.testng.annotations.BeforeClass;
 import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
 
-import java.time.Duration;
-import java.util.List;
-
 public class EndToEndTest {
-
-    static final String HOME = "https://practicesoftwaretesting.com/";
 
     WebDriver driver;
     WebDriverWait wait;
@@ -35,211 +30,263 @@ public class EndToEndTest {
 
     @BeforeMethod
     public void beforeMethod() throws InterruptedException {
-        driver.navigate().to(HOME);
-        // clean state before every test: logged out and empty cart
-        driver.manage().deleteAllCookies();
-        ((JavascriptExecutor) driver).executeScript("window.localStorage.clear(); window.sessionStorage.clear();");
-        driver.navigate().to(HOME);
+        driver.navigate().to("https://practicesoftwaretesting.com/");
         Thread.sleep(2000);
     }
 
-    // E2E-1 (guest): search for a product -> open its details -> add to cart -> open the cart
     @Test
     public void testCase1() throws InterruptedException {
-        search("Combination Pliers");
+        // 1. Open Combination Pliers from Home page
+        wait.until(ExpectedConditions.elementToBeClickable(
+                By.cssSelector("img[alt='Combination Pliers']"))).click();
 
-        String cardPrice = openProductFromList("Combination Pliers");
-        assertProductDetails("Combination Pliers", cardPrice);
+        String productName = wait.until(ExpectedConditions.visibilityOfElementLocated(
+                By.cssSelector("h1[data-test='product-name']"))).getText().trim();
+        String unitPrice = driver.findElement(By.cssSelector("span[data-test='unit-price']")).getText().trim();
+        Assert.assertEquals(productName, "Combination Pliers", "Product title mismatch on detail page.");
 
-        addToCart();
-        waitForCartBadge("1");
+        // 2. Add to cart and navigate to checkout
+        driver.findElement(By.cssSelector("button[data-test='add-to-cart']")).click();
+        Thread.sleep(1000);
+        driver.navigate().to("https://practicesoftwaretesting.com/checkout");
 
-        openCart();
+        // 3. Verify cart item, quantity, and price consistency
+        String cartTitle = wait.until(ExpectedConditions.visibilityOfElementLocated(
+                By.cssSelector("app-cart span[data-test='product-title']"))).getText().trim();
+        String cartQty = driver.findElement(By.cssSelector("app-cart input[data-test='product-quantity']"))
+                .getAttribute("value");
+        String cartTotal = driver.findElement(By.cssSelector("app-cart td[data-test='cart-total']"))
+                .getText().trim();
+
+        Assert.assertTrue(cartTitle.contains("Combination Pliers"), "Cart does not contain Combination Pliers.");
+        Assert.assertEquals(cartQty, "1", "Expected cart quantity to be 1.");
+        Assert.assertEquals(cartTotal, "$" + unitPrice, "Cart total does not match product unit price.");
+
+        // 4. Proceed to Sign in step, Continue as Guest, then click Proceed to checkout (guest)
+        driver.findElement(By.cssSelector("app-cart button[data-test='proceed-1']")).click();
+        wait.until(ExpectedConditions.elementToBeClickable(
+                By.cssSelector("app-login a[href='#guest-tab']"))).click();
+
+        wait.until(ExpectedConditions.visibilityOfElementLocated(
+                By.cssSelector("app-login input[data-test='guest-email']"))).sendKeys("guest.e2e@gmail.com");
+        driver.findElement(By.cssSelector("app-login input[data-test='guest-first-name']")).sendKeys("Ahmed");
+        driver.findElement(By.cssSelector("app-login input[data-test='guest-last-name']")).sendKeys("Taher");
+        driver.findElement(By.cssSelector("app-login input[data-test='guest-submit']")).click();
+
+        wait.until(ExpectedConditions.elementToBeClickable(
+                By.cssSelector("app-login button[data-test='proceed-2-guest']"))).click();
+
+        // 5. Complete Billing Address and assert postcode auto-lookup fills street, city, and state
+        Select countrySelect = new Select(wait.until(ExpectedConditions.visibilityOfElementLocated(
+                By.cssSelector("app-address select[data-test='country']"))));
+        countrySelect.selectByValue("EG");
+        driver.findElement(By.cssSelector("app-address input[data-test='postal_code']")).sendKeys("11511");
+        driver.findElement(By.cssSelector("app-address input[data-test='house_number']")).sendKeys("12");
+        Thread.sleep(1500);
+
+        String autoStreet = driver.findElement(By.cssSelector("app-address input[data-test='street']")).getAttribute("value");
+        String autoCity = driver.findElement(By.cssSelector("app-address input[data-test='city']")).getAttribute("value");
+        String autoState = driver.findElement(By.cssSelector("app-address input[data-test='state']")).getAttribute("value");
+
+        Assert.assertFalse(autoStreet.isEmpty(), "Bug: Street was not auto-filled after postcode lookup.");
+        Assert.assertFalse(autoCity.isEmpty(), "Bug: City was not auto-filled after postcode lookup.");
+        Assert.assertFalse(autoState.isEmpty(), "Bug: State was not auto-filled after postcode lookup.");
+
+        WebElement proceedToPaymentBtn = driver.findElement(By.cssSelector("app-address button[data-test='proceed-3']"));
+        Assert.assertTrue(proceedToPaymentBtn.isEnabled(), "Proceed to checkout button should be enabled.");
+        proceedToPaymentBtn.click();
+
+        // 6. Select Cash on Delivery and complete payment
+        Select paymentSelect = new Select(wait.until(ExpectedConditions.visibilityOfElementLocated(
+                By.cssSelector("app-payment select[data-test='payment-method']"))));
+        paymentSelect.selectByValue("cash-on-delivery");
+
+        WebElement finishBtn = driver.findElement(By.cssSelector("app-payment button[data-test='finish']"));
+        Assert.assertTrue(finishBtn.isEnabled(), "Check payment button should be enabled after selecting COD.");
+        finishBtn.click();
+
+        String successMsg = wait.until(ExpectedConditions.visibilityOfElementLocated(
+                By.cssSelector("app-payment div.alert.alert-success"))).getText();
+        Assert.assertTrue(successMsg.contains("Payment was successful"),
+                "Expected 'Payment was successful' message, but got: " + successMsg);
+        Thread.sleep(1000);
     }
 
-    // E2E-2 (registered user): register -> login -> add two different products -> open the cart
     @Test
     public void testCase2() throws InterruptedException {
-        String email = "alaa" + System.currentTimeMillis() + "@gmail.com";
-        registerAndLogin(email, "Alaa@123");
+        String uniqueEmail = "alaa" + System.currentTimeMillis() + "@gmail.com";
 
-        driver.navigate().to(HOME);
-        Thread.sleep(2000);
+        // 1. Navigate to Register page
+        driver.navigate().to("https://practicesoftwaretesting.com/auth/register");
+        wait.until(ExpectedConditions.visibilityOfElementLocated(
+                By.cssSelector("form[data-test='register-form'] input[data-test='first-name']"))).sendKeys("alaa");
+        driver.findElement(By.cssSelector("form[data-test='register-form'] input[data-test='last-name']")).sendKeys("gamal");
+        driver.findElement(By.cssSelector("form[data-test='register-form'] input[data-test='dob']")).sendKeys("2007-06-26");
+        new Select(driver.findElement(By.cssSelector("form[data-test='register-form'] select[data-test='country']")))
+                .selectByValue("EG");
+        driver.findElement(By.cssSelector("form[data-test='register-form'] input[data-test='postal_code']")).sendKeys("1234");
+        driver.findElement(By.cssSelector("form[data-test='register-form'] input[data-test='house_number']")).sendKeys("12");
+        driver.findElement(By.cssSelector("form[data-test='register-form'] input[data-test='street']")).sendKeys("menoag");
+        driver.findElement(By.cssSelector("form[data-test='register-form'] input[data-test='city']")).sendKeys("cairo");
+        driver.findElement(By.cssSelector("form[data-test='register-form'] input[data-test='state']")).sendKeys("Giza");
+        driver.findElement(By.cssSelector("form[data-test='register-form'] input[data-test='phone']")).sendKeys("0101234567");
+        driver.findElement(By.cssSelector("form[data-test='register-form'] input[data-test='email']")).sendKeys(uniqueEmail);
+        driver.findElement(By.cssSelector("form[data-test='register-form'] input[data-test='password']")).sendKeys("Alaa@123.");
+        driver.findElement(By.cssSelector("form[data-test='register-form'] button[data-test='register-submit']")).click();
 
-        String firstPrice = openProductFromList("Combination Pliers");
-        assertProductDetails("Combination Pliers", firstPrice);
-        addToCart();
-        waitForCartBadge("1");
+        // 2. Assert redirect to Login page and sign in
+        wait.until(ExpectedConditions.urlContains("/auth/login"));
+        Assert.assertTrue(driver.getCurrentUrl().contains("/auth/login"),
+                "User was not redirected to /auth/login after registration.");
 
-        driver.navigate().back();
-        Thread.sleep(2000);
-        wait.until(ExpectedConditions.presenceOfElementLocated(By.cssSelector("a.card")));
+        wait.until(ExpectedConditions.visibilityOfElementLocated(
+                By.cssSelector("form[data-test='login-form'] input[data-test='email']"))).sendKeys(uniqueEmail);
+        driver.findElement(By.cssSelector("form[data-test='login-form'] input[data-test='password']")).sendKeys("Alaa@123.");
+        driver.findElement(By.cssSelector("form[data-test='login-form'] input[data-test='login-submit']")).click();
 
-        String secondPrice = openProductFromList("Long Nose Plier");
-        assertProductDetails("Long Nose Plier", secondPrice);
-        addToCart();
-        waitForCartBadge("2");
+        // Wait for redirect to My Account, then go to Home page
+        wait.until(ExpectedConditions.urlContains("/account"));
+        driver.navigate().to("https://practicesoftwaretesting.com/");
 
-        openCart();
+        // 3. Verify Home page prices are in dollars and open Pliers
+        wait.until(ExpectedConditions.visibilityOfElementLocated(By.cssSelector("span[data-test='product-price']")));
+        String firstPrice = driver.findElement(By.cssSelector("span[data-test='product-price']")).getText();
+        Assert.assertTrue(firstPrice.startsWith("$"), "Expected product prices to be displayed in dollars.");
+
+        wait.until(ExpectedConditions.elementToBeClickable(
+                By.cssSelector("img[alt='Pliers']"))).click();
+        wait.until(ExpectedConditions.elementToBeClickable(
+                By.cssSelector("button[data-test='add-to-cart']"))).click();
+        Thread.sleep(1000);
+
+        // 4. Go to Checkout and verify cart total
+        driver.navigate().to("https://practicesoftwaretesting.com/checkout");
+        String cartTotal = wait.until(ExpectedConditions.visibilityOfElementLocated(
+                By.cssSelector("app-cart td[data-test='cart-total']"))).getText().trim();
+        driver.findElement(By.cssSelector("app-cart button[data-test='proceed-1']")).click();
+
+        // Continue past signed-in step
+        wait.until(ExpectedConditions.elementToBeClickable(
+                By.cssSelector("app-login button[data-test='proceed-2']"))).click();
+
+        // 5. Complete Billing Address
+        new Select(wait.until(ExpectedConditions.visibilityOfElementLocated(
+                By.cssSelector("app-address select[data-test='country']")))).selectByValue("EG");
+        driver.findElement(By.cssSelector("app-address input[data-test='postal_code']")).sendKeys("1234");
+        driver.findElement(By.cssSelector("app-address input[data-test='house_number']")).sendKeys("12");
+        driver.findElement(By.cssSelector("app-address input[data-test='street']")).clear();
+        driver.findElement(By.cssSelector("app-address input[data-test='street']")).sendKeys("menoag");
+        driver.findElement(By.cssSelector("app-address input[data-test='city']")).clear();
+        driver.findElement(By.cssSelector("app-address input[data-test='city']")).sendKeys("cairo");
+        driver.findElement(By.cssSelector("app-address input[data-test='state']")).clear();
+        driver.findElement(By.cssSelector("app-address input[data-test='state']")).sendKeys("Giza");
+        driver.findElement(By.cssSelector("app-address button[data-test='proceed-3']")).click();
+
+        // 6. Pay with Credit Card
+        new Select(wait.until(ExpectedConditions.visibilityOfElementLocated(
+                By.cssSelector("app-payment select[data-test='payment-method']")))).selectByValue("credit-card");
+        wait.until(ExpectedConditions.visibilityOfElementLocated(
+                By.cssSelector("app-payment input[data-test='credit_card_number']"))).sendKeys("1234-1234-1234-3456");
+        driver.findElement(By.cssSelector("app-payment input[data-test='expiration_date']")).sendKeys("03/2032");
+        driver.findElement(By.cssSelector("app-payment input[data-test='cvv']")).sendKeys("1232");
+        driver.findElement(By.cssSelector("app-payment input[data-test='card_holder_name']")).sendKeys("alaa");
+        driver.findElement(By.cssSelector("app-payment button[data-test='finish']")).click();
+
+        String paymentSuccess = wait.until(ExpectedConditions.visibilityOfElementLocated(
+                By.cssSelector("app-payment div.alert.alert-success"))).getText();
+        Assert.assertTrue(paymentSuccess.contains("Payment was successful"),
+                "Expected payment confirmation message.");
+
+        // 7. Verify invoice in /account/invoices
+        driver.navigate().to("https://practicesoftwaretesting.com/account/invoices");
+        String invoicesTableText = wait.until(ExpectedConditions.visibilityOfElementLocated(
+                By.cssSelector("table"))).getText();
+        Assert.assertTrue(invoicesTableText.contains(cartTotal),
+                "New invoice total does not match cart total: " + cartTotal);
+        Thread.sleep(1000);
     }
 
-    // E2E-3 (guest): sort by price (low-high) -> search "Hammer" -> open the first result
-    // -> set quantity 3 -> add to cart -> open the cart
     @Test
     public void testCase3() throws InterruptedException {
-        new Select(driver.findElement(By.cssSelector("[data-test='sort']"))).selectByValue("price,asc");
-        Thread.sleep(2000);
-
-        search("Hammer");
-        try {
-            wait.until(d -> allNamesContain("hammer"));
-        } catch (TimeoutException ignored) {
-        }
-        Assert.assertTrue(allNamesContain("hammer"), "Search results are not hammer products");
-
-        WebElement firstCard = driver.findElements(By.cssSelector("a.card")).get(0);
-        String cardName = firstCard.findElement(By.cssSelector("[data-test='product-name']")).getText().trim();
-        String cardPrice = firstCard.findElement(By.cssSelector("[data-test='product-price']"))
-                .getText().replace("$", "").trim();
-        firstCard.click();
+        // 1. Add Combination Pliers to cart and open checkout
+        wait.until(ExpectedConditions.elementToBeClickable(
+                By.cssSelector("img[alt='Combination Pliers']"))).click();
+        wait.until(ExpectedConditions.elementToBeClickable(
+                By.cssSelector("button[data-test='add-to-cart']"))).click();
         Thread.sleep(1000);
-        wait.until(ExpectedConditions.urlContains("/product/"));
-        assertProductDetails(cardName, cardPrice);
+        driver.navigate().to("https://practicesoftwaretesting.com/checkout");
 
-        WebElement quantity = wait.until(ExpectedConditions.visibilityOfElementLocated(
-                By.cssSelector("[data-test='quantity']")));
-        quantity.clear();
-        quantity.sendKeys("3");
-        Assert.assertEquals(quantity.getAttribute("value"), "3");
+        // 2. Proceed to Sign in step -> Continue as Guest tab -> submit empty form
+        wait.until(ExpectedConditions.elementToBeClickable(
+                By.cssSelector("app-cart button[data-test='proceed-1']"))).click();
+        wait.until(ExpectedConditions.elementToBeClickable(
+                By.cssSelector("app-login a[href='#guest-tab']"))).click();
+        wait.until(ExpectedConditions.elementToBeClickable(
+                By.cssSelector("app-login input[data-test='guest-submit']"))).click();
 
-        addToCart();
-        waitForCartBadge("3");
+        // 3. Assert required validation messages and that user stays on Guest tab
+        String guestTabText = driver.findElement(By.cssSelector("div#guest-tab")).getText();
+        Assert.assertTrue(guestTabText.contains("Email is required"), "Missing 'Email is required' error.");
+        Assert.assertTrue(guestTabText.contains("First name is required"), "Missing 'First name is required' error.");
+        Assert.assertTrue(guestTabText.contains("Last name is required"), "Missing 'Last name is required' error.");
+        Assert.assertFalse(driver.findElement(By.cssSelector("app-address select[data-test='country']")).isDisplayed(),
+                "User should not advance to Billing Address with empty guest fields.");
 
-        openCart();
+        // 4. Fill valid Guest details, submit, then click Proceed to checkout (guest)
+        driver.findElement(By.cssSelector("app-login input[data-test='guest-email']")).sendKeys("atahr9999@gmail.com");
+        driver.findElement(By.cssSelector("app-login input[data-test='guest-first-name']")).sendKeys("Ahmed");
+        driver.findElement(By.cssSelector("app-login input[data-test='guest-last-name']")).sendKeys("taher");
+        driver.findElement(By.cssSelector("app-login input[data-test='guest-submit']")).click();
+
+        wait.until(ExpectedConditions.elementToBeClickable(
+                By.cssSelector("app-login button[data-test='proceed-2-guest']"))).click();
+ // 5. Verify Billing Address Proceed button is disabled when empty, then fill valid address
+        WebElement proceed3Btn = wait.until(ExpectedConditions.visibilityOfElementLocated(
+                By.cssSelector("app-address button[data-test='proceed-3']")));
+        Assert.assertFalse(proceed3Btn.isEnabled(),
+                "Proceed to checkout button must be disabled when Billing Address is empty.");
+
+        new Select(driver.findElement(By.cssSelector("app-address select[data-test='country']"))).selectByValue("AD");
+        driver.findElement(By.cssSelector("app-address input[data-test='postal_code']")).sendKeys("31243");
+        driver.findElement(By.cssSelector("app-address input[data-test='house_number']")).sendKeys("8");
+        driver.findElement(By.cssSelector("app-address input[data-test='street']")).sendKeys("Hayes Street");
+        driver.findElement(By.cssSelector("app-address input[data-test='city']")).sendKeys("Rubenberg");
+        driver.findElement(By.cssSelector("app-address input[data-test='state']")).sendKeys("North Dakota");
+
+        Assert.assertTrue(proceed3Btn.isEnabled(),
+                "Proceed to checkout button should be enabled after filling valid Billing Address.");
+        proceed3Btn.click();
+
+        // 6. Complete Payment with Cash on Delivery
+        new Select(wait.until(ExpectedConditions.visibilityOfElementLocated(
+                By.cssSelector("app-payment select[data-test='payment-method']")))).selectByValue("cash-on-delivery");
+        driver.findElement(By.cssSelector("app-payment button[data-test='finish']")).click();
+
+        String successMsg = wait.until(ExpectedConditions.visibilityOfElementLocated(
+                By.cssSelector("app-payment div.alert.alert-success"))).getText();
+        Assert.assertTrue(successMsg.contains("Payment was successful"),
+                "Expected 'Payment was successful' message, but got: " + successMsg);
+        Thread.sleep(1000);
+    }
+
+    @Test(enabled = false)
+    public void testCase4() throws InterruptedException {
+        Thread.sleep(1000);
+    }
+
+    @Test(enabled = false)
+    public void testCase5() throws InterruptedException {
+        Thread.sleep(1000);
     }
 
     @AfterMethod
     public void afterMethod() {
+        driver.manage().deleteAllCookies();
+        ((JavascriptExecutor) driver).executeScript("window.localStorage.clear(); window.sessionStorage.clear();");
     }
 
     @AfterClass
     public void afterClass() {
         driver.quit();
-    }
-
-    // ---------- helpers ----------
-
-    private void search(String text) throws InterruptedException {
-        WebElement field = driver.findElement(By.cssSelector("[data-test='search-query']"));
-        field.clear();
-        field.sendKeys(text);
-        driver.findElement(By.cssSelector("[data-test='search-submit']")).click();
-        Thread.sleep(2000);
-    }
-
-    private By cardNameLocator(String productName) {
-        return By.xpath("//a[contains(@class,'card')]//*[@data-test='product-name']"
-                + "[contains(normalize-space(.),'" + productName + "')]");
-    }
-
-    // clicks the product card and returns the price shown on the card (without "$")
-    private String openProductFromList(String productName) throws InterruptedException {
-        WebElement name = wait.until(ExpectedConditions.elementToBeClickable(cardNameLocator(productName)));
-        WebElement card = name.findElement(By.xpath("./ancestor::a[contains(@class,'card')]"));
-        String cardPrice = card.findElement(By.cssSelector("[data-test='product-price']"))
-                .getText().replace("$", "").trim();
-        name.click();
-        Thread.sleep(1000);
-        wait.until(ExpectedConditions.urlContains("/product/"));
-        return cardPrice;
-    }
-
-    private void assertProductDetails(String expectedName, String expectedPrice) {
-        WebElement name = wait.until(ExpectedConditions.visibilityOfElementLocated(
-                By.cssSelector("[data-test='product-name']")));
-        Assert.assertTrue(name.getText().contains(expectedName),
-                "Wrong product page: " + name.getText());
-        Assert.assertEquals(driver.findElement(By.cssSelector("[data-test='unit-price']")).getText().trim(),
-                expectedPrice, "Price on the product page differs from the price on the card");
-    }
-
-    private void addToCart() {
-        wait.until(ExpectedConditions.elementToBeClickable(By.cssSelector("[data-test='add-to-cart']"))).click();
-    }
-
-    private void waitForCartBadge(String expected) {
-        wait.until(ExpectedConditions.textToBe(By.cssSelector("[data-test='cart-quantity']"), expected));
-        Assert.assertEquals(driver.findElement(By.cssSelector("[data-test='cart-quantity']")).getText().trim(),
-                expected);
-    }
-
-    private void openCart() throws InterruptedException {
-        driver.findElement(By.cssSelector("[data-test='nav-cart']")).click();
-        Thread.sleep(1000);
-        wait.until(ExpectedConditions.urlContains("/checkout"));
-        Assert.assertTrue(driver.getCurrentUrl().contains("/checkout"));
-    }
-
-    private boolean allNamesContain(String text) {
-        List<WebElement> names = driver.findElements(By.cssSelector("a.card [data-test='product-name']"));
-        if (names.isEmpty()) return false;
-        for (WebElement n : names) {
-            if (!n.getText().toLowerCase().contains(text.toLowerCase())) return false;
-        }
-        return true;
-    }
-
-    private void registerAndLogin(String email, String password) throws InterruptedException {
-        driver.navigate().to(HOME + "auth/register");
-        Thread.sleep(2000);
-
-        driver.findElement(By.cssSelector("[data-test='first-name']")).sendKeys("alaa");
-        driver.findElement(By.cssSelector("[data-test='last-name']")).sendKeys("gamal");
-        driver.findElement(By.cssSelector("[data-test='dob']")).sendKeys("2007-06-26");
-        new Select(driver.findElement(By.cssSelector("[data-test='country']"))).selectByVisibleText("Egypt");
-        driver.findElement(By.cssSelector("[data-test='postal_code']")).sendKeys("1234");
-        driver.findElement(By.cssSelector("[data-test='house_number']")).sendKeys("12");
-
-        // street, city and state are sometimes filled automatically and sometimes not
-        waitForAutoFill();
-        fillIfEmpty(By.cssSelector("[data-test='street']"), "menoag");
-        fillIfEmpty(By.cssSelector("[data-test='city']"), "cairo");
-        fillIfEmpty(By.cssSelector("[data-test='state']"), "Giza");
-
-        driver.findElement(By.cssSelector("[data-test='phone']")).sendKeys("0101234567");
-        driver.findElement(By.cssSelector("[data-test='email']")).sendKeys(email);
-        driver.findElement(By.cssSelector("[data-test='password']")).sendKeys(password);
-        wait.until(ExpectedConditions.elementToBeClickable(By.cssSelector("[data-test='register-submit']"))).click();
-        Thread.sleep(2000);
-
-        wait.until(ExpectedConditions.urlContains("/auth/login"));
-        wait.until(ExpectedConditions.visibilityOfElementLocated(By.cssSelector("[data-test='email']")))
-                .sendKeys(email);
-        driver.findElement(By.cssSelector("[data-test='password']")).sendKeys(password);
-        driver.findElement(By.cssSelector("[data-test='login-submit']")).click();
-        Thread.sleep(2000);
-        wait.until(ExpectedConditions.not(ExpectedConditions.urlContains("/auth/login")));
-    }
-
-    private void waitForAutoFill() {
-        try {
-            new WebDriverWait(driver, Duration.ofSeconds(4)).until(d ->
-                    hasValue(d.findElement(By.cssSelector("[data-test='street']")))
-                            && hasValue(d.findElement(By.cssSelector("[data-test='city']")))
-                            && hasValue(d.findElement(By.cssSelector("[data-test='state']"))));
-        } catch (TimeoutException ignored) {
-        }
-    }
-
-    private boolean hasValue(WebElement field) {
-        String value = field.getAttribute("value");
-        return value != null && !value.trim().isEmpty();
-    }
-
-    private void fillIfEmpty(By locator, String value) {
-        WebElement field = driver.findElement(locator);
-        if (!hasValue(field)) {
-            field.sendKeys(value);
-        }
     }
 }
